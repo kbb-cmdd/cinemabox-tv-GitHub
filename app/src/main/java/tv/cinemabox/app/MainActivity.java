@@ -135,9 +135,9 @@ public class MainActivity extends Activity {
 
         TextView desc = text("Открой каталог, выбери фильм или сериал и управляй просмотром\\nстрелками и кнопкой OK на пульте телевизора.",
                 18, MUTED, false);
-        LinearLayout.LayoutParams dp = wrap();
-        dp.topMargin = dp(12);
-        home.addView(desc, dp);
+        LinearLayout.LayoutParams descParams = wrap();
+        descParams.topMargin = dp(12);
+        home.addView(desc, descParams);
 
         LinearLayout info = new LinearLayout(this);
         info.setOrientation(LinearLayout.HORIZONTAL);
