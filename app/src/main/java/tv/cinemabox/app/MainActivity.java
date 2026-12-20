@@ -49,6 +49,7 @@ public class MainActivity extends Activity {
     private static final String PREFS = "cinemabox_local";
     private static final String KEY_FAVOURITES = "favourites";
     private static final String KEY_LAST_ID = "last_id";
+    private static final String KEY_LAST_TITLE = "last_title";
     private static final int BG = Color.rgb(10, 14, 22);
     private static final int PANEL = Color.rgb(23, 31, 44);
     private static final int GOLD = Color.rgb(232, 185, 95);
@@ -365,7 +366,7 @@ public class MainActivity extends Activity {
                 String finalUrl = streamUrl;
                 main.post(() -> {
                     progress.setVisibility(View.GONE);
-                    prefs.edit().putString(KEY_LAST_ID, film.id).apply();
+                    prefs.edit().putString(KEY_LAST_ID, film.id).putString(KEY_LAST_TITLE, film.title).apply();
                     Intent intent = new Intent(this, PlayerActivity.class);
                     intent.putExtra("title", film.title);
                     intent.putExtra("url", finalUrl);
@@ -423,19 +424,41 @@ public class MainActivity extends Activity {
     }
 
     private void showLocalList(boolean favourites) {
-        Set<String> ids = prefs.getStringSet(KEY_FAVOURITES, new HashSet<>());
-        List<Film> local = new ArrayList<>();
-        for (Film f : films) if (ids.contains(f.id)) local.add(f);
-        progress.setVisibility(View.GONE);
+        Set<String> ids = new HashSet<>(prefs.getStringSet(KEY_FAVOURITES, new HashSet<>()));
+        progress.setVisibility(View.VISIBLE);
         results.removeAllViews();
-        if (local.isEmpty()) {
-            results.addView(label("Избранное пока пустое. Открой фильм и нажми «В избранное».", 18, Color.LTGRAY));
-        } else renderFilms(local);
-        status.setText("Избранное: " + local.size());
+        status.setText("Загружаем избранное…");
+        io.execute(() -> {
+            List<Film> local = new ArrayList<>();
+            int count = 0;
+            for (String id : ids) {
+                if (count++ >= 40) break;
+                try {
+                    JSONObject data = getJson("https://archive.org/metadata/" + Uri.encode(id));
+                    JSONObject meta = data.optJSONObject("metadata");
+                    if (meta == null) continue;
+                    String license = meta.optString("licenseurl", "");
+                    if (!isAllowedLicense(license)) continue;
+                    local.add(new Film(id, meta.optString("title", "Без названия"),
+                            meta.optString("year", ""), meta.optString("description", ""), license));
+                } catch (Exception ignored) { }
+            }
+            main.post(() -> {
+                progress.setVisibility(View.GONE);
+                films.clear();
+                films.addAll(local);
+                if (local.isEmpty()) {
+                    results.removeAllViews();
+                    results.addView(label("Избранное пока пустое. Открой фильм и нажми «В избранное».", 18, Color.LTGRAY));
+                } else renderFilms(local);
+                status.setText("Избранное: " + local.size());
+            });
+        });
     }
 
     private void showContinue() {
         String last = prefs.getString(KEY_LAST_ID, "");
+        String title = prefs.getString(KEY_LAST_TITLE, "Последний фильм");
         progress.setVisibility(View.GONE);
         results.removeAllViews();
         if (last.isEmpty()) {
@@ -443,8 +466,13 @@ public class MainActivity extends Activity {
             status.setText("Продолжить просмотр");
             return;
         }
-        results.addView(label("Последний фильм: " + last, 18, Color.WHITE));
-        results.addView(label("Найдите его через поиск, чтобы открыть снова.", 14, Color.LTGRAY));
+        results.addView(label(title, 20, Color.WHITE));
+        results.addView(label("Позиция просмотра сохранена на этом телевизоре.", 14, Color.LTGRAY));
+        Button resume = button("ПРОДОЛЖИТЬ ПРОСМОТР");
+        resume.setOnClickListener(v -> findVideo(new Film(last, title, "", "", "")));
+        LinearLayout.LayoutParams resumeLp = new LinearLayout.LayoutParams(dp(280), dp(56));
+        resumeLp.topMargin = dp(16);
+        results.addView(resume, resumeLp);
         status.setText("Продолжить просмотр");
     }
 
