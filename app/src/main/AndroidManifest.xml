@@ -1,9 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <queries>
+        <package android:name="org.smarttube.stable"/>
+        <package android:name="org.smarttube.beta"/>
+        <package android:name="app.smarttube.fdroid"/>
+        <package android:name="com.google.android.youtube.tv"/>
+    </queries>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-feature android:name="android.software.leanback" android:required="true"/>
     <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
     <application
+        android:name=".CinemaBoxApplication"
         android:allowBackup="false"
         android:hardwareAccelerated="true"
         android:label="CinemaBox TV"

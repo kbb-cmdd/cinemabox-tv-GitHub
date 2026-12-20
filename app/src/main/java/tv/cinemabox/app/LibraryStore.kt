@@ -6,6 +6,27 @@ import org.json.JSONArray
 class LibraryStore(context: Context) {
     private val preferences = context.getSharedPreferences("cinemabox_library_v2", Context.MODE_PRIVATE)
 
+    fun cachedCatalog(key: String): List<Film> {
+        val raw = preferences.getString(key, "[]") ?: "[]"
+        return try {
+            val array = JSONArray(raw)
+            buildList {
+                for (index in 0 until array.length()) {
+                    val value = array.optJSONObject(index) ?: continue
+                    runCatching { Film.fromJson(value) }.getOrNull()?.let(::add)
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun saveCatalog(key: String, films: List<Film>) {
+        val array = JSONArray()
+        films.take(30).forEach { array.put(it.toJson()) }
+        preferences.edit().putString(key, array.toString()).apply()
+    }
+
     fun items(section: String): List<Film> {
         val array = try {
             JSONArray(preferences.getString(section, "[]"))
@@ -68,6 +89,8 @@ class LibraryStore(context: Context) {
         const val FAVORITES = "favorites"
         const val LATER = "watch_later"
         const val HISTORY = "history"
+        const val CATALOG_POPULAR = "catalog_popular"
+        const val CATALOG_NEWEST = "catalog_newest"
         private const val POSITION_PREFIX = "position_"
         private const val MAX_ITEMS = 250
         private const val MIN_SAVED_POSITION = 5_000L

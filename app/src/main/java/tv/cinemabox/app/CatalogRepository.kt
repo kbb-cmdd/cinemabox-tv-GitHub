@@ -43,8 +43,8 @@ class CatalogRepository {
         sort: String,
         limit: Int
     ): List<Film> = withContext(Dispatchers.IO) {
-        val safeLimit = limit.coerceIn(1, 100)
-        val requestedRows = (safeLimit * 4).coerceAtMost(100)
+        val safeLimit = limit.coerceIn(1, 30)
+        val requestedRows = safeLimit
         val luceneQuery = buildString {
             append("collection:")
             append(collection)
@@ -173,8 +173,8 @@ class CatalogRepository {
     private fun getJson(target: String): JSONObject {
         val connection = URL(target).openConnection() as HttpURLConnection
         connection.requestMethod = "GET"
-        connection.connectTimeout = 12_000
-        connection.readTimeout = 20_000
+        connection.connectTimeout = 8_000
+        connection.readTimeout = 12_000
         connection.setRequestProperty("Accept", "application/json")
         connection.setRequestProperty("User-Agent", USER_AGENT)
         try {
@@ -185,7 +185,7 @@ class CatalogRepository {
                 connection.errorStream
             }
             val body = stream?.use { input ->
-                BufferedReader(InputStreamReader(input, StandardCharsets.UTF_8)).use { it.readText() }
+                readBounded(input, MAX_RESPONSE_BYTES)
             }.orEmpty()
             if (code !in 200..299) error("Internet Archive вернул HTTP $code.")
             require(body.isNotBlank()) { "Сервис каталога вернул пустой ответ." }
@@ -193,6 +193,22 @@ class CatalogRepository {
         } finally {
             connection.disconnect()
         }
+    }
+
+    private fun readBounded(input: InputStream, maximumBytes: Int): String {
+        val output = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(8 * 1024)
+        var total = 0
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            total += count
+            if (total > maximumBytes) {
+                throw java.io.IOException("Ответ каталога слишком большой; запрос остановлен для защиты памяти телевизора.")
+            }
+            output.write(buffer, 0, count)
+        }
+        return output.toString(StandardCharsets.UTF_8.name())
     }
 
     private fun fileUrl(identifier: String, fileName: String): String {
@@ -235,6 +251,7 @@ class CatalogRepository {
         private const val PRELINGER = "prelinger"
         private const val SEARCH_ENDPOINT = "https://archive.org/advancedsearch.php"
         private const val METADATA_ENDPOINT = "https://archive.org/metadata/"
-        private const val USER_AGENT = "CinemaBoxTV/2.0 (Android TV)"
+        private const val USER_AGENT = "CinemaBoxTV/2.1 (Android TV)"
+        private const val MAX_RESPONSE_BYTES = 2 * 1024 * 1024
     }
 }

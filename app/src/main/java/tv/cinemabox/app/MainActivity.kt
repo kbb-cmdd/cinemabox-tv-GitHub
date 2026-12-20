@@ -1,6 +1,10 @@
 package tv.cinemabox.app
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -60,7 +64,6 @@ import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import androidx.tv.material3.darkColorScheme
 import coil.compose.SubcomposeAsyncImage
-import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 
@@ -76,7 +79,7 @@ class MainActivity : ComponentActivity() {
 
 private enum class AppPage {
     HOME, CATALOG, DOCUMENTARIES, ANIMATION, SEARCH,
-    FAVORITES, LATER, HISTORY, SETTINGS, DETAILS
+    FAVORITES, LATER, HISTORY, SERVICES, SETTINGS, DETAILS
 }
 
 private data class NavEntry(val title: String, val symbol: String, val page: AppPage)
@@ -86,8 +89,37 @@ private val mainNavigation = listOf(
     NavEntry("Все фильмы", "▤", AppPage.CATALOG),
     NavEntry("Архив и хроника", "◫", AppPage.DOCUMENTARIES),
     NavEntry("Анимация", "✦", AppPage.ANIMATION),
-    NavEntry("Поиск", "⌕", AppPage.SEARCH)
+    NavEntry("Поиск", "⌕", AppPage.SEARCH),
+    NavEntry("Видеосервисы", "▷", AppPage.SERVICES)
 )
+
+private val SMARTTUBE_PACKAGES = listOf(
+    "org.smarttube.stable",
+    "org.smarttube.beta",
+    "app.smarttube.fdroid"
+)
+private const val YOUTUBE_TV_PACKAGE = "com.google.android.youtube.tv"
+private const val SMARTTUBE_OFFICIAL_URL = "https://smarttubeapp.github.io/"
+
+private fun installedPackage(context: Context, packageName: String): Boolean =
+    runCatching { context.packageManager.getPackageInfo(packageName, 0) }.isSuccess
+
+private fun firstInstalledPackage(context: Context, packages: List<String>): String? =
+    packages.firstOrNull { installedPackage(context, it) }
+
+private fun launchPackage(context: Context, packageName: String): Boolean =
+    runCatching {
+        val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName)
+            ?: return@runCatching false
+        context.startActivity(launchIntent)
+        true
+    }.getOrDefault(false)
+
+private fun openWebPage(context: Context, url: String): Boolean =
+    runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        true
+    }.getOrDefault(false)
 
 private val libraryNavigation = listOf(
     NavEntry("Избранное", "♡", AppPage.FAVORITES),
@@ -125,10 +157,11 @@ private fun CinemaBoxApp() {
     var pageBeforeDetails by remember { mutableStateOf(AppPage.HOME) }
     var selectedFilm by remember { mutableStateOf<Film?>(null) }
 
-    var popular by remember { mutableStateOf<List<Film>>(emptyList()) }
-    var newest by remember { mutableStateOf<List<Film>>(emptyList()) }
-    var homeLoading by remember { mutableStateOf(true) }
+    var popular by remember { mutableStateOf(library.cachedCatalog(LibraryStore.CATALOG_POPULAR)) }
+    var newest by remember { mutableStateOf(library.cachedCatalog(LibraryStore.CATALOG_NEWEST)) }
+    var homeLoading by remember { mutableStateOf(popular.isEmpty() && newest.isEmpty()) }
     var homeError by remember { mutableStateOf<String?>(null) }
+    var crashReport by remember { mutableStateOf(CrashReporter.readLastCrash(context)) }
 
     var listing by remember { mutableStateOf<List<Film>>(emptyList()) }
     var listingLoading by remember { mutableStateOf(false) }
@@ -224,22 +257,40 @@ private fun CinemaBoxApp() {
         }
     }
 
-    LaunchedEffect(Unit) {
-        homeLoading = true
+    suspend fun refreshHome() {
+        homeLoading = popular.isEmpty() && newest.isEmpty()
         homeError = null
+        var firstError: String? = null
+
         try {
-            val popularJob = async { catalog.popular(30) }
-            val newestJob = async { catalog.newest(30) }
-            popular = popularJob.await()
-            newest = newestJob.await()
-            if (popular.isEmpty() && newest.isEmpty()) {
-                homeError = "Каталог не вернул фильмов с открытой лицензией."
+            val freshPopular = catalog.popular(18)
+            popular = freshPopular
+            if (freshPopular.isNotEmpty()) {
+                library.saveCatalog(LibraryStore.CATALOG_POPULAR, freshPopular)
             }
         } catch (error: Exception) {
-            homeError = error.message ?: "Не удалось загрузить каталог."
+            firstError = error.message ?: "Не удалось загрузить популярные фильмы."
         } finally {
             homeLoading = false
         }
+
+        try {
+            val freshNewest = catalog.newest(12)
+            newest = freshNewest
+            if (freshNewest.isNotEmpty()) {
+                library.saveCatalog(LibraryStore.CATALOG_NEWEST, freshNewest)
+            }
+        } catch (error: Exception) {
+            if (firstError == null) firstError = error.message ?: "Не удалось обновить новые фильмы."
+        }
+
+        if (popular.isEmpty() && newest.isEmpty()) {
+            homeError = firstError ?: "Каталог пока недоступен. Проверь подключение и повтори попытку."
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        refreshHome()
     }
 
     LaunchedEffect(page) {
@@ -303,25 +354,7 @@ private fun CinemaBoxApp() {
                     loading = homeLoading,
                     error = homeError,
                     onOpenFilm = ::openDetails,
-                    onRetry = {
-                        scope.launch {
-                            homeLoading = true
-                            homeError = null
-                            try {
-                                val popularJob = async { catalog.popular(30) }
-                                val newestJob = async { catalog.newest(30) }
-                                popular = popularJob.await()
-                                newest = newestJob.await()
-                                if (popular.isEmpty() && newest.isEmpty()) {
-                                    homeError = "Каталог не вернул фильмов с открытой лицензией."
-                                }
-                            } catch (failure: Exception) {
-                                homeError = failure.message ?: "Не удалось загрузить каталог."
-                            } finally {
-                                homeLoading = false
-                            }
-                        }
-                    }
+                    onRetry = { scope.launch { refreshHome() } }
                 )
                 AppPage.CATALOG, AppPage.DOCUMENTARIES, AppPage.ANIMATION,
                 AppPage.FAVORITES, AppPage.LATER, AppPage.HISTORY -> ListingScreen(
@@ -362,10 +395,51 @@ private fun CinemaBoxApp() {
                     onSearch = ::runSearch,
                     onOpenFilm = ::openDetails
                 )
+                AppPage.SERVICES -> ServicesScreen(
+                    smartTubeInstalled = firstInstalledPackage(context, SMARTTUBE_PACKAGES) != null,
+                    youtubeInstalled = installedPackage(context, YOUTUBE_TV_PACKAGE),
+                    onOpenSmartTube = {
+                        val packageName = firstInstalledPackage(context, SMARTTUBE_PACKAGES)
+                        if (packageName != null) {
+                            if (!launchPackage(context, packageName)) {
+                                Toast.makeText(context, "Не удалось открыть SmartTube.", Toast.LENGTH_LONG).show()
+                            }
+                        } else if (!openWebPage(context, SMARTTUBE_OFFICIAL_URL)) {
+                            Toast.makeText(context, "Не удалось открыть официальный сайт SmartTube.", Toast.LENGTH_LONG).show()
+                        }
+                    },
+                    onInstallSmartTube = {
+                        if (!openWebPage(context, SMARTTUBE_OFFICIAL_URL)) {
+                            Toast.makeText(context, "Не удалось открыть официальный сайт SmartTube.", Toast.LENGTH_LONG).show()
+                        }
+                    },
+                    onOpenYouTube = {
+                        if (!launchPackage(context, YOUTUBE_TV_PACKAGE)) {
+                            if (!openWebPage(context, "https://www.youtube.com/tv")) {
+                                Toast.makeText(context, "YouTube не установлен и браузер недоступен.", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }
+                )
                 AppPage.SETTINGS -> SettingsScreen(
                     onClearHistory = {
                         library.clearHistory()
                         libraryRevision++
+                    },
+                    crashReport = crashReport,
+                    onCopyCrashReport = {
+                        val report = crashReport ?: CrashReporter.readLastCrash(context)
+                        if (report.isNullOrBlank()) {
+                            Toast.makeText(context, "Сохранённых ошибок нет.", Toast.LENGTH_SHORT).show()
+                        } else {
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            clipboard.setPrimaryClip(ClipData.newPlainText("CinemaBox crash log", report))
+                            Toast.makeText(context, "Журнал сбоя скопирован.", Toast.LENGTH_LONG).show()
+                        }
+                    },
+                    onClearCrashReport = {
+                        CrashReporter.clearLastCrash(context)
+                        crashReport = null
                     }
                 )
                 AppPage.DETAILS -> selectedFilm?.let { film ->
@@ -505,6 +579,7 @@ private fun Header(page: AppPage) {
         AppPage.DOCUMENTARIES -> "Документальные"
         AppPage.ANIMATION -> "Анимация"
         AppPage.SEARCH -> "Поиск"
+        AppPage.SERVICES -> "Видеосервисы"
         AppPage.FAVORITES -> "Избранное"
         AppPage.LATER -> "Смотреть позже"
         AppPage.HISTORY -> "История"
@@ -1000,7 +1075,86 @@ private fun DetailsScreen(
 }
 
 @Composable
-private fun SettingsScreen(onClearHistory: () -> Unit) {
+private fun ServicesScreen(
+    smartTubeInstalled: Boolean,
+    youtubeInstalled: Boolean,
+    onOpenSmartTube: () -> Unit,
+    onInstallSmartTube: () -> Unit,
+    onOpenYouTube: () -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Text(
+            "Видеоприложения, установленные на телевизоре, запускаются в своём родном интерфейсе.",
+            color = Color(0xFFB4C2D2),
+            fontSize = 14.sp
+        )
+        ServiceCard(
+            title = "SmartTube",
+            subtitle = "YouTube без рекламных блоков",
+            description = "Сторонний клиент для Android TV. Поддерживает SponsorBlock для пропуска отмеченных рекламных интеграций внутри роликов. Для запуска требуется отдельная установка из официального источника.",
+            status = if (smartTubeInstalled) "УСТАНОВЛЕН" else "НЕ УСТАНОВЛЕН",
+            buttonText = if (smartTubeInstalled) "ОТКРЫТЬ SMARTTUBE" else "ОФИЦИАЛЬНАЯ УСТАНОВКА",
+            onClick = if (smartTubeInstalled) onOpenSmartTube else onInstallSmartTube
+        )
+        ServiceCard(
+            title = "YouTube",
+            subtitle = "Официальное приложение Google",
+            description = "Запуск штатного YouTube для Android TV. В обычном приложении реклама управляется самим YouTube; без неё — с активной подпиской Premium.",
+            status = if (youtubeInstalled) "УСТАНОВЛЕН" else "НЕ УСТАНОВЛЕН",
+            buttonText = "ОТКРЫТЬ YOUTUBE",
+            onClick = onOpenYouTube
+        )
+        SettingsPanel(
+            title = "ВАЖНО О SMARTTUBE",
+            body = "Только официальный сайт или репозиторий разработчика",
+            note = "Не скачивай APK с каталогов приложений и случайных сайтов. В 2025 году разработчик сообщил о компрометации среды и ключей подписи; позднее он объявил о переходе на новые ключи и проверке сборок. После установки оставь включённым Google Play Protect."
+        )
+    }
+}
+
+@Composable
+private fun ServiceCard(
+    title: String,
+    subtitle: String,
+    description: String,
+    status: String,
+    buttonText: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0xFF142235))
+            .padding(18.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+            Text(subtitle, color = Color(0xFF72BEFF), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(6.dp))
+            Text(description, color = Color(0xFFAFBDCD), fontSize = 12.sp, lineHeight = 18.sp)
+            Spacer(Modifier.height(6.dp))
+            Text(status, color = if (status == "УСТАНОВЛЕН") Color(0xFF8AD6B2) else Color(0xFFFFC18A),
+                fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        }
+        Spacer(Modifier.width(20.dp))
+        Button(onClick = onClick) {
+            Text(buttonText, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun SettingsScreen(
+    onClearHistory: () -> Unit,
+    crashReport: String?,
+    onCopyCrashReport: () -> Unit,
+    onClearCrashReport: () -> Unit
+) {
     Column(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -1008,7 +1162,7 @@ private fun SettingsScreen(onClearHistory: () -> Unit) {
         SettingsPanel(
             title = "ИСТОЧНИК КАТАЛОГА",
             body = "Internet Archive",
-            note = "Поиск выполняется через публичный Advanced Search API. В выдачу включаются записи с указанной лицензией Creative Commons."
+            note = "Приложение загружает небольшие порции каталога и сохраняет последние успешные результаты на устройстве."
         )
         SettingsPanel(
             title = "ПРАВА НА КОНТЕНТ",
@@ -1025,6 +1179,17 @@ private fun SettingsScreen(onClearHistory: () -> Unit) {
             body = "Избранное, «Смотреть позже», история и позиция просмотра",
             note = "Эти данные хранятся на телевизоре. Учётная запись не требуется."
         )
+        SettingsPanel(
+            title = "ЖУРНАЛ СБОЕВ",
+            body = if (crashReport.isNullOrBlank()) "Сохранённых аварийных журналов нет" else "Последнее аварийное завершение сохранено",
+            note = crashReport?.take(360) ?: "Если приложение аварийно завершится, техническая информация сохранится локально и появится здесь после следующего запуска."
+        )
+        if (!crashReport.isNullOrBlank()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(onClick = onCopyCrashReport) { Text("СКОПИРОВАТЬ ЖУРНАЛ", fontSize = 11.sp) }
+                Button(onClick = onClearCrashReport) { Text("УДАЛИТЬ ЖУРНАЛ", fontSize = 11.sp) }
+            }
+        }
         Button(onClick = onClearHistory) {
             Text("ОЧИСТИТЬ ИСТОРИЮ ПРОСМОТРА", fontSize = 11.sp)
         }
