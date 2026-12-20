@@ -336,7 +336,6 @@ public class MainActivity extends Activity {
     private void toggleToolbar() {
         boolean visible = toolbar.getVisibility() == View.VISIBLE;
         toolbar.setVisibility(visible ? View.GONE : View.VISIBLE);
-        progress.setVisibility(visible ? View.GONE : View.VISIBLE);
         if (!visible) address.requestFocus();
         else webView.requestFocus();
     }
