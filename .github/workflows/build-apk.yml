@@ -32,7 +32,7 @@ jobs:
 
       - name: Install Android SDK packages
         run: |
-          yes | sdkmanager --licenses
+          yes | sdkmanager --licenses || true
           sdkmanager "platforms;android-36" "build-tools;36.0.0"
 
       - name: Build APK
@@ -53,6 +53,6 @@ jobs:
           name: CinemaBox TV APK build ${{ github.run_number }}
           body: |
             Автоматическая сборка CinemaBox TV для Android TV / Google TV.
-            Установите APK на телевизор. Это тестовая версия.
+            Это бесплатная версия с открытым каталогом Internet Archive.
           files: app/build/outputs/apk/debug/*.apk
           prerelease: true
