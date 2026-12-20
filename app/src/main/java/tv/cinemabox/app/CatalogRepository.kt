@@ -15,65 +15,70 @@ import kotlinx.coroutines.withContext
 
 class CatalogRepository {
     suspend fun popular(limit: Int = 30): List<Film> =
-        search(query = "", sort = "downloads desc", limit = limit)
+        searchWithClause(extraClause = null, sort = "downloads desc", limit = limit)
 
     suspend fun newest(limit: Int = 30): List<Film> =
-        search(query = "", sort = "publicdate desc", limit = limit)
+        searchWithClause(extraClause = null, sort = "publicdate desc", limit = limit)
 
     suspend fun documentaries(limit: Int = 40): List<Film> =
-        search(query = "subject:documentary", sort = "downloads desc", limit = limit)
+        searchWithClause(extraClause = "subject:documentary", sort = "downloads desc", limit = limit)
 
     suspend fun animation(limit: Int = 40): List<Film> =
-        search(query = "subject:animation", sort = "downloads desc", limit = limit)
+        searchWithClause(extraClause = "subject:animation", sort = "downloads desc", limit = limit)
 
-    suspend fun search(query: String, sort: String = "downloads desc", limit: Int = 40): List<Film> =
-        withContext(Dispatchers.IO) {
-            val safeLimit = limit.coerceIn(1, 100)
-            val safeQuery = query.trim()
-                .replace("\\", " ")
-                .replace("\"", " ")
-                .replace(Regex("\\s+"), " ")
-            val luceneQuery = buildString {
-                append("mediatype:movies AND licenseurl:http*creativecommons.org*")
-                if (safeQuery.isNotEmpty()) {
-                    append(" AND (title:\"")
-                    append(safeQuery)
-                    append("\" OR description:\"")
-                    append(safeQuery)
-                    append("\" OR subject:\"")
-                    append(safeQuery)
-                    append("\")")
-                }
-            }
-
-            val uri = Uri.parse(SEARCH_ENDPOINT).buildUpon()
-                .appendQueryParameter("q", luceneQuery)
-                .appendQueryParameter("fl[]", "identifier")
-                .appendQueryParameter("fl[]", "title")
-                .appendQueryParameter("fl[]", "year")
-                .appendQueryParameter("fl[]", "date")
-                .appendQueryParameter("fl[]", "description")
-                .appendQueryParameter("fl[]", "creator")
-                .appendQueryParameter("fl[]", "licenseurl")
-                .appendQueryParameter("fl[]", "downloads")
-                .appendQueryParameter("fl[]", "subject")
-                .appendQueryParameter("rows", safeLimit.toString())
-                .appendQueryParameter("page", "1")
-                .appendQueryParameter("output", "json")
-                .appendQueryParameter("sort[]", sort)
-                .build()
-                .toString()
-
-            val root = getJson(uri)
-            val docs = root.optJSONObject("response")?.optJSONArray("docs") ?: JSONArray()
-            val result = LinkedHashMap<String, Film>()
-            for (index in 0 until docs.length()) {
-                val json = docs.optJSONObject(index) ?: continue
-                val film = Film.fromSearchResult(json) ?: continue
-                result.putIfAbsent(film.id, film)
-            }
-            result.values.toList()
+    suspend fun search(query: String, sort: String = "downloads desc", limit: Int = 40): List<Film> {
+        val safeQuery = query.trim()
+            .replace("\\", " ")
+            .replace("\"", " ")
+            .replace(Regex("\\s+"), " ")
+        val clause = if (safeQuery.isBlank()) null else {
+            "(title:\"$safeQuery\" OR description:\"$safeQuery\" OR subject:\"$safeQuery\")"
         }
+        return searchWithClause(clause, sort, limit)
+    }
+
+    private suspend fun searchWithClause(
+        extraClause: String?,
+        sort: String,
+        limit: Int
+    ): List<Film> = withContext(Dispatchers.IO) {
+        val safeLimit = limit.coerceIn(1, 100)
+        val luceneQuery = buildString {
+            append("mediatype:movies AND licenseurl:http*creativecommons.org*")
+            if (!extraClause.isNullOrBlank()) {
+                append(" AND ")
+                append(extraClause)
+            }
+        }
+
+        val uri = Uri.parse(SEARCH_ENDPOINT).buildUpon()
+            .appendQueryParameter("q", luceneQuery)
+            .appendQueryParameter("fl[]", "identifier")
+            .appendQueryParameter("fl[]", "title")
+            .appendQueryParameter("fl[]", "year")
+            .appendQueryParameter("fl[]", "date")
+            .appendQueryParameter("fl[]", "description")
+            .appendQueryParameter("fl[]", "creator")
+            .appendQueryParameter("fl[]", "licenseurl")
+            .appendQueryParameter("fl[]", "downloads")
+            .appendQueryParameter("fl[]", "subject")
+            .appendQueryParameter("rows", safeLimit.toString())
+            .appendQueryParameter("page", "1")
+            .appendQueryParameter("output", "json")
+            .appendQueryParameter("sort[]", sort)
+            .build()
+            .toString()
+
+        val root = getJson(uri)
+        val docs = root.optJSONObject("response")?.optJSONArray("docs") ?: JSONArray()
+        val result = LinkedHashMap<String, Film>()
+        for (index in 0 until docs.length()) {
+            val json = docs.optJSONObject(index) ?: continue
+            val film = Film.fromSearchResult(json) ?: continue
+            result.putIfAbsent(film.id, film)
+        }
+        result.values.toList()
+    }
 
     suspend fun resolvePlayableFile(identifier: String): PlayableMedia =
         withContext(Dispatchers.IO) {
@@ -101,27 +106,25 @@ class CatalogRepository {
 
                 if (lower.endsWith(".srt") || lower.endsWith(".vtt")) {
                     if (subtitles.size < 8) {
-                        val language = parseLanguage(name)
                         val mime = if (lower.endsWith(".vtt")) "text/vtt" else "application/x-subrip"
                         subtitles += SubtitleTrack(
                             url = fileUrl(identifier, name),
-                            language = language,
+                            language = parseLanguage(name),
                             mimeType = mime,
                             label = name.substringAfterLast('/')
                         )
                     }
                 }
 
-                val isMp4 = lower.endsWith(".mp4")
                 val supportedFormat = format.isBlank() ||
                     format.contains("mpeg4") || format.contains("h.264") || format.contains("mp4")
-                if (!isMp4 || !supportedFormat) continue
+                if (!lower.endsWith(".mp4") || !supportedFormat) continue
 
                 val width = file.optLong("width", 0L)
                 val height = file.optLong("height", 0L)
                 val size = file.optLong("size", 0L)
-                val score = (width * height * 1_000_000L).coerceAtMost(8_000_000_000_000L) +
-                    size.coerceAtMost(999_999L)
+                val pixelScore = (width * height * 1_000_000L).coerceAtMost(8_000_000_000_000L)
+                val score = pixelScore + size.coerceAtMost(999_999L)
                 if (score > bestVideoScore) {
                     bestVideo = file
                     bestVideoScore = score
@@ -129,9 +132,8 @@ class CatalogRepository {
             }
 
             val video = bestVideo ?: error("В записи не найден совместимый MP4-файл.")
-            val name = video.optString("name")
             PlayableMedia(
-                url = fileUrl(identifier, name),
+                url = fileUrl(identifier, video.optString("name")),
                 title = metadata.optString("title").ifBlank { identifier },
                 licenseUrl = license,
                 subtitles = subtitles
@@ -153,13 +155,9 @@ class CatalogRepository {
                 connection.errorStream
             }
             val body = stream?.use { input ->
-                BufferedReader(InputStreamReader(input, StandardCharsets.UTF_8)).use { reader ->
-                    reader.readText()
-                }
+                BufferedReader(InputStreamReader(input, StandardCharsets.UTF_8)).use { it.readText() }
             }.orEmpty()
-            if (code !in 200..299) {
-                error("Internet Archive вернул HTTP $code.")
-            }
+            if (code !in 200..299) error("Internet Archive вернул HTTP $code.")
             require(body.isNotBlank()) { "Сервис каталога вернул пустой ответ." }
             return JSONObject(body)
         } finally {
@@ -168,8 +166,7 @@ class CatalogRepository {
     }
 
     private fun fileUrl(identifier: String, fileName: String): String {
-        val encodedPath = fileName.split('/')
-            .joinToString("/") { UriSegment.encode(it) }
+        val encodedPath = fileName.split('/').joinToString("/") { UriSegment.encode(it) }
         return "https://archive.org/download/" + UriSegment.encode(identifier) + "/" + encodedPath
     }
 
