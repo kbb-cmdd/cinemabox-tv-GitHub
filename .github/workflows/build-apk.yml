@@ -48,7 +48,7 @@ jobs:
           yes | "$SDKMANAGER" --licenses >/dev/null || true
           "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" "platform-tools"
 
-      - name: Verify Internet Archive catalogue API
+      - name: Verify Internet Archive film collections
         shell: bash
         run: |
           python3 - <<'PY'
@@ -56,56 +56,94 @@ jobs:
           import urllib.parse
           import urllib.request
 
-          params = urllib.parse.urlencode([
-              ("q", "mediatype:movies AND licenseurl:http*creativecommons.org*"),
-              ("fl[]", "identifier"),
-              ("fl[]", "title"),
-              ("fl[]", "licenseurl"),
-              ("rows", "10"),
-              ("page", "1"),
-              ("output", "json"),
-              ("sort[]", "downloads desc"),
-          ])
-          search_url = "https://archive.org/advancedsearch.php?" + params
-          request = urllib.request.Request(
-              search_url,
-              headers={"User-Agent": "CinemaBoxTV/2.0 CI catalogue smoke test", "Accept": "application/json"},
-          )
-          with urllib.request.urlopen(request, timeout=40) as response:
-              payload = json.load(response)
-
-          docs = payload.get("response", {}).get("docs", [])
-          licensed = [
-              item for item in docs
-              if str(item.get("licenseurl", "")).lower().startswith(
-                  ("https://creativecommons.org/", "http://creativecommons.org/")
-              )
+          collections = [
+              "feature_films",
+              "moviesandfilms",
+              "opensource_movies",
+              "prelinger",
+              "film_noir",
+              "scifi_horror",
+              "short_films",
           ]
-          if not licensed:
-              raise SystemExit("Internet Archive search returned no entries with a Creative Commons licence URL.")
+          headers = {
+              "User-Agent": "CinemaBoxTV/2.0 CI catalogue quality check",
+              "Accept": "application/json",
+          }
 
-          sample = licensed[0]
-          identifier = sample.get("identifier")
-          if not identifier:
-              raise SystemExit("Catalogue sample is missing its identifier.")
+          def get_json(url):
+              request = urllib.request.Request(url, headers=headers)
+              with urllib.request.urlopen(request, timeout=40) as response:
+                  return json.load(response)
 
-          metadata_url = "https://archive.org/metadata/" + urllib.parse.quote(identifier, safe="")
-          metadata_request = urllib.request.Request(
-              metadata_url,
-              headers={"User-Agent": "CinemaBoxTV/2.0 CI catalogue smoke test", "Accept": "application/json"},
-          )
-          with urllib.request.urlopen(metadata_request, timeout=40) as response:
-              metadata = json.load(response)
+          candidates = []
+          for collection in collections:
+              query = (
+                  f"collection:{collection} AND mediatype:movies "
+                  "AND licenseurl:http*creativecommons.org*"
+              )
+              params = [
+                  ("q", query),
+                  ("fl[]", "identifier"),
+                  ("fl[]", "title"),
+                  ("fl[]", "licenseurl"),
+                  ("fl[]", "collection"),
+                  ("fl[]", "year"),
+                  ("fl[]", "downloads"),
+                  ("rows", "20"),
+                  ("page", "1"),
+                  ("output", "json"),
+                  ("sort[]", "downloads desc"),
+              ]
+              url = "https://archive.org/advancedsearch.php?" + urllib.parse.urlencode(params)
+              payload = get_json(url)
+              response = payload.get("response", {})
+              docs = response.get("docs", [])
+              valid = [
+                  item for item in docs
+                  if str(item.get("licenseurl", "")).lower().startswith(
+                      ("https://creativecommons.org/", "http://creativecommons.org/")
+                  )
+                  and item.get("identifier")
+                  and item.get("title")
+              ]
+              print(f"COLLECTION {collection}: total={response.get('numFound', 0)} licensed_rows={len(valid)}")
+              for item in valid[:5]:
+                  print("  -", item.get("title"), "|", item.get("identifier"))
+              candidates.extend((collection, item) for item in valid)
 
-          actual_license = str(metadata.get("metadata", {}).get("licenseurl", "")).lower()
-          if not actual_license.startswith(("https://creativecommons.org/", "http://creativecommons.org/")):
-              raise SystemExit("Metadata API did not confirm the sample Creative Commons licence.")
+          if not candidates:
+              raise SystemExit("No catalogue collection returned Creative Commons movie records.")
 
-          print("Internet Archive API OK")
-          print("Licensed results:", len(licensed))
-          print("Sample identifier:", identifier)
-          print("Sample title:", sample.get("title", "untitled"))
-          print("Metadata files:", len(metadata.get("files", [])))
+          chosen = None
+          for collection, item in candidates:
+              identifier = item["identifier"]
+              metadata = get_json(
+                  "https://archive.org/metadata/" + urllib.parse.quote(identifier, safe="")
+              )
+              actual_license = str(metadata.get("metadata", {}).get("licenseurl", "")).lower()
+              if not actual_license.startswith(
+                  ("https://creativecommons.org/", "http://creativecommons.org/")
+              ):
+                  continue
+              files = metadata.get("files", [])
+              playable = [
+                  entry for entry in files
+                  if str(entry.get("name", "")).lower().endswith(".mp4")
+                  and not str(entry.get("private", "false")).lower() == "true"
+              ]
+              if playable:
+                  chosen = (collection, item, len(playable))
+                  break
+
+          if chosen is None:
+              raise SystemExit("No checked collection sample had both a verified CC licence and a public MP4 file.")
+
+          collection, item, playable_count = chosen
+          print("CATALOGUE CHECK PASSED")
+          print("Selected collection:", collection)
+          print("Sample title:", item["title"])
+          print("Sample identifier:", item["identifier"])
+          print("Playable MP4 files:", playable_count)
           PY
 
       - name: Build APK
