@@ -48,6 +48,66 @@ jobs:
           yes | "$SDKMANAGER" --licenses >/dev/null || true
           "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" "platform-tools"
 
+      - name: Verify Internet Archive catalogue API
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          import urllib.parse
+          import urllib.request
+
+          params = urllib.parse.urlencode([
+              ("q", "mediatype:movies AND licenseurl:http*creativecommons.org*"),
+              ("fl[]", "identifier"),
+              ("fl[]", "title"),
+              ("fl[]", "licenseurl"),
+              ("rows", "10"),
+              ("page", "1"),
+              ("output", "json"),
+              ("sort[]", "downloads desc"),
+          ])
+          search_url = "https://archive.org/advancedsearch.php?" + params
+          request = urllib.request.Request(
+              search_url,
+              headers={"User-Agent": "CinemaBoxTV/2.0 CI catalogue smoke test", "Accept": "application/json"},
+          )
+          with urllib.request.urlopen(request, timeout=40) as response:
+              payload = json.load(response)
+
+          docs = payload.get("response", {}).get("docs", [])
+          licensed = [
+              item for item in docs
+              if str(item.get("licenseurl", "")).lower().startswith(
+                  ("https://creativecommons.org/", "http://creativecommons.org/")
+              )
+          ]
+          if not licensed:
+              raise SystemExit("Internet Archive search returned no entries with a Creative Commons licence URL.")
+
+          sample = licensed[0]
+          identifier = sample.get("identifier")
+          if not identifier:
+              raise SystemExit("Catalogue sample is missing its identifier.")
+
+          metadata_url = "https://archive.org/metadata/" + urllib.parse.quote(identifier, safe="")
+          metadata_request = urllib.request.Request(
+              metadata_url,
+              headers={"User-Agent": "CinemaBoxTV/2.0 CI catalogue smoke test", "Accept": "application/json"},
+          )
+          with urllib.request.urlopen(metadata_request, timeout=40) as response:
+              metadata = json.load(response)
+
+          actual_license = str(metadata.get("metadata", {}).get("licenseurl", "")).lower()
+          if not actual_license.startswith(("https://creativecommons.org/", "http://creativecommons.org/")):
+              raise SystemExit("Metadata API did not confirm the sample Creative Commons licence.")
+
+          print("Internet Archive API OK")
+          print("Licensed results:", len(licensed))
+          print("Sample identifier:", identifier)
+          print("Sample title:", sample.get("title", "untitled"))
+          print("Metadata files:", len(metadata.get("files", [])))
+          PY
+
       - name: Build APK
         run: gradle --no-daemon --stacktrace assembleDebug
 
@@ -63,9 +123,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: apk-build-${{ github.run_number }}
-          name: CinemaBox Browser APK build ${{ github.run_number }}
+          name: CinemaBox TV 2.0 APK build ${{ github.run_number }}
           body: |
-            Автоматическая сборка CinemaBox Browser для Android TV / Google TV.
-            Браузер открывает выбранный сайт в Android WebView.
+            Нативная сборка CinemaBox TV 2.0 для Android TV / Google TV.
+            Каталог ограничен записями Internet Archive с URL лицензии Creative Commons.
           files: app/build/outputs/apk/debug/*.apk
           prerelease: true
