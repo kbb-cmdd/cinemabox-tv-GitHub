@@ -34,10 +34,10 @@ object CrashReporter {
                 throwable.printStackTrace(PrintWriter(writer))
                 val report = buildString {
                     appendLine("CinemaBox TV crash report")
-                    appendLine("Time: \${Date()}")
-                    appendLine("Device: \${Build.MANUFACTURER} \${Build.MODEL}")
-                    appendLine("Android: \${Build.VERSION.RELEASE} (API \${Build.VERSION.SDK_INT})")
-                    appendLine("Thread: \${thread.name}")
+                    appendLine("Time: " + Date())
+                    appendLine("Device: " + Build.MANUFACTURER + " " + Build.MODEL)
+                    appendLine("Android: " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")")
+                    appendLine("Thread: " + thread.name)
                     appendLine()
                     append(writer.toString().take(MAX_REPORT_CHARS))
                 }
