@@ -67,7 +67,7 @@ public class PlayerActivity extends Activity {
             }
             @Override public void onPlayerError(PlaybackException error) {
                 Toast.makeText(PlayerActivity.this,
-                        "Не удалось воспроизвести видео: " + error.errorCodeName,
+                        "Не удалось воспроизвести видео: " + error.getErrorCodeName(),
                         Toast.LENGTH_LONG).show();
             }
         });
