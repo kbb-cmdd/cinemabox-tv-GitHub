@@ -48,22 +48,22 @@ jobs:
           yes | "$SDKMANAGER" --licenses >/dev/null || true
           "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" "platform-tools"
 
-      - name: Verify Internet Archive film collections
+      - name: Verify curated film catalogue quality
         shell: bash
         run: |
           python3 - <<'PY'
           import json
+          import re
           import urllib.parse
           import urllib.request
 
-          collections = [
-              "feature_films",
-              "moviesandfilms",
-              "opensource_movies",
-              "prelinger",
-              "film_noir",
-              "scifi_horror",
-              "short_films",
+          collections = ["feature_films", "prelinger"]
+          blocked = [
+              "sex madness", "sexual", "sex film", "sex education", "nudity", "nude scene",
+              "nude", "erotic", "porn", "xxx", "fetish", "stag film", "striptease",
+              "prostitution", "brothel", "rape", "adult entertainment", "adult film",
+              "test file", "test video", "sample video", "demo video", "publicvideos",
+              "speed ramp filter", "video test", "sample footage",
           ]
           headers = {
               "User-Agent": "CinemaBoxTV/2.0 CI catalogue quality check",
@@ -75,6 +75,15 @@ jobs:
               with urllib.request.urlopen(request, timeout=40) as response:
                   return json.load(response)
 
+          def is_suitable(item):
+              searchable = " ".join([
+                  str(item.get("title", "")),
+                  str(item.get("description", "")),
+                  " ".join(item.get("subject", [])) if isinstance(item.get("subject"), list)
+                  else str(item.get("subject", "")),
+              ]).lower()
+              return not any(term in searchable for term in blocked)
+
           candidates = []
           for collection in collections:
               query = (
@@ -85,11 +94,12 @@ jobs:
                   ("q", query),
                   ("fl[]", "identifier"),
                   ("fl[]", "title"),
+                  ("fl[]", "description"),
+                  ("fl[]", "subject"),
                   ("fl[]", "licenseurl"),
-                  ("fl[]", "collection"),
                   ("fl[]", "year"),
                   ("fl[]", "downloads"),
-                  ("rows", "20"),
+                  ("rows", "100"),
                   ("page", "1"),
                   ("output", "json"),
                   ("sort[]", "downloads desc"),
@@ -105,41 +115,43 @@ jobs:
                   )
                   and item.get("identifier")
                   and item.get("title")
+                  and is_suitable(item)
               ]
-              print(f"COLLECTION {collection}: total={response.get('numFound', 0)} licensed_rows={len(valid)}")
-              for item in valid[:5]:
+              print(f"CURATED COLLECTION {collection}: total={response.get('numFound', 0)} clean_licensed_rows={len(valid)}")
+              for item in valid[:10]:
                   print("  -", item.get("title"), "|", item.get("identifier"))
               candidates.extend((collection, item) for item in valid)
 
-          if not candidates:
-              raise SystemExit("No catalogue collection returned Creative Commons movie records.")
-
           chosen = None
           for collection, item in candidates:
-              identifier = item["identifier"]
               metadata = get_json(
-                  "https://archive.org/metadata/" + urllib.parse.quote(identifier, safe="")
+                  "https://archive.org/metadata/" + urllib.parse.quote(item["identifier"], safe="")
               )
               actual_license = str(metadata.get("metadata", {}).get("licenseurl", "")).lower()
               if not actual_license.startswith(
                   ("https://creativecommons.org/", "http://creativecommons.org/")
               ):
                   continue
-              files = metadata.get("files", [])
+              if not is_suitable({
+                  "title": metadata.get("metadata", {}).get("title", ""),
+                  "description": metadata.get("metadata", {}).get("description", ""),
+                  "subject": metadata.get("metadata", {}).get("subject", []),
+              }):
+                  continue
               playable = [
-                  entry for entry in files
+                  entry for entry in metadata.get("files", [])
                   if str(entry.get("name", "")).lower().endswith(".mp4")
-                  and not str(entry.get("private", "false")).lower() == "true"
+                  and str(entry.get("private", "false")).lower() != "true"
               ]
               if playable:
                   chosen = (collection, item, len(playable))
                   break
 
           if chosen is None:
-              raise SystemExit("No checked collection sample had both a verified CC licence and a public MP4 file.")
+              raise SystemExit("No clean film sample passed both Creative Commons metadata and public MP4 checks.")
 
           collection, item, playable_count = chosen
-          print("CATALOGUE CHECK PASSED")
+          print("CURATED CATALOGUE CHECK PASSED")
           print("Selected collection:", collection)
           print("Sample title:", item["title"])
           print("Sample identifier:", item["identifier"])

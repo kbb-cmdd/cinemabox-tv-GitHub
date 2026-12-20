@@ -16,13 +16,7 @@ data class Film(
     val subjects: List<String> = emptyList()
 ) {
     val hasOpenLicense: Boolean
-        get() {
-            val value = licenseUrl.lowercase(Locale.US)
-            return value.startsWith("https://creativecommons.org/licenses/") ||
-                value.startsWith("http://creativecommons.org/licenses/") ||
-                value.startsWith("https://creativecommons.org/publicdomain/") ||
-                value.startsWith("http://creativecommons.org/publicdomain/")
-        }
+        get() = isCreativeCommons(licenseUrl)
 
     val licenseLabel: String
         get() = when {
@@ -35,6 +29,15 @@ data class Film(
             licenseUrl.contains("by", true) -> "CC BY"
             else -> "Creative Commons"
         }
+
+    fun isSuitableForGeneralCatalog(): Boolean {
+        if (!hasOpenLicense || title.isBlank()) return false
+        val searchable = listOf(title, description, subjects.joinToString(" "))
+            .joinToString(" ")
+            .lowercase(Locale.US)
+        return BLOCKED_CONTENT.none { term -> searchable.contains(term) } &&
+            BLOCKED_LOW_QUALITY.none { term -> searchable.contains(term) }
+    }
 
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
@@ -49,6 +52,16 @@ data class Film(
     }
 
     companion object {
+        private val BLOCKED_CONTENT = listOf(
+            "sex madness", "sexual", "sex film", "sex education", "nudity", "nude scene",
+            "nude", "erotic", "porn", "xxx", "fetish", "stag film", "striptease",
+            "prostitution", "brothel", "rape", "adult entertainment", "adult film"
+        )
+        private val BLOCKED_LOW_QUALITY = listOf(
+            "test file", "test video", "sample video", "demo video", "publicvideos",
+            "speed ramp filter", "video test", "sample footage"
+        )
+
         fun fromJson(json: JSONObject): Film {
             val subjectsJson = json.optJSONArray("subjects") ?: JSONArray()
             val subjects = buildList {
@@ -85,7 +98,7 @@ data class Film(
             }
             val rawYear = json.optString("year").ifBlank { json.optString("date") }
             val year = Regex("^(19|20)\\d{2}").find(rawYear)?.value.orEmpty()
-            return Film(
+            val film = Film(
                 id = id,
                 title = json.optString("title").ifBlank { "Без названия" },
                 year = year,
@@ -96,6 +109,7 @@ data class Film(
                 downloads = json.optLong("downloads", 0L),
                 subjects = subjects
             )
+            return film.takeIf { it.isSuitableForGeneralCatalog() }
         }
 
         private fun isCreativeCommons(value: String): Boolean {

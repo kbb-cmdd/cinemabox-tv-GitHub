@@ -15,16 +15,16 @@ import kotlinx.coroutines.withContext
 
 class CatalogRepository {
     suspend fun popular(limit: Int = 30): List<Film> =
-        searchWithClause(extraClause = null, sort = "downloads desc", limit = limit)
+        searchCollection(FEATURE_FILMS, query = null, sort = "downloads desc", limit = limit)
 
     suspend fun newest(limit: Int = 30): List<Film> =
-        searchWithClause(extraClause = null, sort = "publicdate desc", limit = limit)
+        searchCollection(FEATURE_FILMS, query = null, sort = "publicdate desc", limit = limit)
 
     suspend fun documentaries(limit: Int = 40): List<Film> =
-        searchWithClause(extraClause = "subject:documentary", sort = "downloads desc", limit = limit)
+        searchCollection(PRELINGER, query = null, sort = "downloads desc", limit = limit)
 
     suspend fun animation(limit: Int = 40): List<Film> =
-        searchWithClause(extraClause = "subject:animation", sort = "downloads desc", limit = limit)
+        searchCollection(FEATURE_FILMS, query = "subject:(animation OR animated OR cartoon)", sort = "downloads desc", limit = limit)
 
     suspend fun search(query: String, sort: String = "downloads desc", limit: Int = 40): List<Film> {
         val safeQuery = query.trim()
@@ -34,17 +34,21 @@ class CatalogRepository {
         val clause = if (safeQuery.isBlank()) null else {
             "(title:\"$safeQuery\" OR description:\"$safeQuery\" OR subject:\"$safeQuery\")"
         }
-        return searchWithClause(clause, sort, limit)
+        return searchCollection(FEATURE_FILMS, clause, sort, limit)
     }
 
-    private suspend fun searchWithClause(
+    private suspend fun searchCollection(
+        collection: String,
         extraClause: String?,
         sort: String,
         limit: Int
     ): List<Film> = withContext(Dispatchers.IO) {
         val safeLimit = limit.coerceIn(1, 100)
+        val requestedRows = (safeLimit * 4).coerceAtMost(100)
         val luceneQuery = buildString {
-            append("mediatype:movies AND licenseurl:http*creativecommons.org*")
+            append("collection:")
+            append(collection)
+            append(" AND mediatype:movies AND licenseurl:http*creativecommons.org*")
             if (!extraClause.isNullOrBlank()) {
                 append(" AND ")
                 append(extraClause)
@@ -62,7 +66,7 @@ class CatalogRepository {
             .appendQueryParameter("fl[]", "licenseurl")
             .appendQueryParameter("fl[]", "downloads")
             .appendQueryParameter("fl[]", "subject")
-            .appendQueryParameter("rows", safeLimit.toString())
+            .appendQueryParameter("rows", requestedRows.toString())
             .appendQueryParameter("page", "1")
             .appendQueryParameter("output", "json")
             .appendQueryParameter("sort[]", sort)
@@ -76,6 +80,7 @@ class CatalogRepository {
             val json = docs.optJSONObject(index) ?: continue
             val film = Film.fromSearchResult(json) ?: continue
             result.putIfAbsent(film.id, film)
+            if (result.size >= safeLimit) break
         }
         result.values.toList()
     }
@@ -90,6 +95,20 @@ class CatalogRepository {
             val license = metadata.optString("licenseurl")
             require(isCreativeCommons(license)) {
                 "Перед воспроизведением не удалось подтвердить открытую лицензию."
+            }
+
+            val metadataFilm = Film(
+                id = identifier,
+                title = metadata.optString("title"),
+                year = metadata.optString("year"),
+                description = metadata.optString("description"),
+                creator = metadata.optString("creator"),
+                licenseUrl = license,
+                posterUrl = "https://archive.org/services/img/" + UriSegment.encode(identifier),
+                downloads = metadata.optLong("downloads", 0L)
+            )
+            require(metadataFilm.isSuitableForGeneralCatalog()) {
+                "Эта запись не прошла фильтр каталога."
             }
 
             val files = root.optJSONArray("files") ?: JSONArray()
@@ -200,7 +219,9 @@ class CatalogRepository {
     )
 
     companion object {
-        const val SOURCE_NAME = "Internet Archive"
+        const val SOURCE_NAME = "Internet Archive: Feature Films / Prelinger"
+        private const val FEATURE_FILMS = "feature_films"
+        private const val PRELINGER = "prelinger"
         private const val SEARCH_ENDPOINT = "https://archive.org/advancedsearch.php"
         private const val METADATA_ENDPOINT = "https://archive.org/metadata/"
         private const val USER_AGENT = "CinemaBoxTV/2.0 (Android TV)"
