@@ -48,6 +48,7 @@ public class MainActivity extends Activity {
     private View fullscreenView;
     private WebChromeClient.CustomViewCallback fullscreenCallback;
     private int savedSystemUi;
+    private boolean mainFrameFailed;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -106,9 +107,9 @@ public class MainActivity extends Activity {
         open.setOnClickListener(v -> openAddress(address.getText().toString()));
         toolbar.addView(open, buttonParams(100));
 
-        Button panelButton = makeButton("СКРЫТЬ");
-        panelButton.setOnClickListener(v -> toggleToolbar());
-        toolbar.addView(panelButton, buttonParams(90));
+        Button home = makeButton("ГЛАВНАЯ");
+        home.setOnClickListener(v -> openAddress(HOME_URL));
+        toolbar.addView(home, buttonParams(96));
 
         address.setOnEditorActionListener((v, action, event) -> {
             openAddress(address.getText().toString());
@@ -189,6 +190,7 @@ public class MainActivity extends Activity {
 
             @Override
             public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                mainFrameFailed = false;
                 progress.setVisibility(View.VISIBLE);
                 progress.setProgress(5);
                 status.setText("Загружаем страницу…");
@@ -199,13 +201,16 @@ public class MainActivity extends Activity {
                 address.setText(url);
                 progress.setProgress(100);
                 progress.setVisibility(View.GONE);
-                status.setText("Страница открыта. Используй пульт для выбора фильма и качества.");
+                if (!mainFrameFailed) {
+                    status.setText("Страница открыта. Используй пульт для выбора фильма и качества.");
+                }
                 webView.requestFocus();
             }
 
             @Override
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                 if (request.isForMainFrame()) {
+                    mainFrameFailed = true;
                     progress.setVisibility(View.GONE);
                     status.setText("Не удалось открыть страницу. Проверь соединение или нажми «ОБНОВИТЬ».");
                 }
@@ -215,6 +220,7 @@ public class MainActivity extends Activity {
             public void onReceivedHttpError(WebView view, WebResourceRequest request,
                                             android.webkit.WebResourceResponse response) {
                 if (request.isForMainFrame()) {
+                    mainFrameFailed = true;
                     progress.setVisibility(View.GONE);
                     status.setText("Сайт ответил ошибкой HTTP " + response.getStatusCode() +
                             ". Приложение не обходит блокировки сайта.");
@@ -224,6 +230,7 @@ public class MainActivity extends Activity {
             @Override
             public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
                 handler.cancel();
+                mainFrameFailed = true;
                 status.setText("Соединение сайта не прошло проверку сертификата — переход отменён.");
             }
 
