@@ -5,8 +5,9 @@
     <uses-feature android:name="android.software.leanback" android:required="false"/>
     <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
     <application
-        android:allowBackup="true"
-        android:label="CinemaBox TV"
+        android:allowBackup="false"
+        android:hardwareAccelerated="true"
+        android:label="CinemaBox Browser"
         android:theme="@android:style/Theme.Material.NoActionBar"
         android:usesCleartextTraffic="false"
         android:banner="@drawable/tv_banner">
