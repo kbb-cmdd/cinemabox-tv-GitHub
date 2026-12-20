@@ -84,7 +84,7 @@ private data class NavEntry(val title: String, val symbol: String, val page: App
 private val mainNavigation = listOf(
     NavEntry("Главная", "⌂", AppPage.HOME),
     NavEntry("Все фильмы", "▤", AppPage.CATALOG),
-    NavEntry("Документальные", "◫", AppPage.DOCUMENTARIES),
+    NavEntry("Архив и хроника", "◫", AppPage.DOCUMENTARIES),
     NavEntry("Анимация", "✦", AppPage.ANIMATION),
     NavEntry("Поиск", "⌕", AppPage.SEARCH)
 )
@@ -762,7 +762,7 @@ private fun ListingScreen(
     onRetry: () -> Unit
 ) {
     val title = when (page) {
-        AppPage.DOCUMENTARIES -> "Документальные фильмы"
+        AppPage.DOCUMENTARIES -> "Архивные и образовательные фильмы"
         AppPage.ANIMATION -> "Анимация"
         AppPage.FAVORITES -> "Избранные фильмы"
         AppPage.LATER -> "Смотреть позже"

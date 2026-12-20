@@ -15,16 +15,16 @@ import kotlinx.coroutines.withContext
 
 class CatalogRepository {
     suspend fun popular(limit: Int = 30): List<Film> =
-        searchCollection(FEATURE_FILMS, query = null, sort = "downloads desc", limit = limit)
+        searchCollection(FEATURE_FILMS, extraClause = null, sort = "downloads desc", limit = limit)
 
     suspend fun newest(limit: Int = 30): List<Film> =
-        searchCollection(FEATURE_FILMS, query = null, sort = "publicdate desc", limit = limit)
+        searchCollection(FEATURE_FILMS, extraClause = null, sort = "publicdate desc", limit = limit)
 
     suspend fun documentaries(limit: Int = 40): List<Film> =
-        searchCollection(PRELINGER, query = null, sort = "downloads desc", limit = limit)
+        searchCollection(PRELINGER, extraClause = null, sort = "downloads desc", limit = limit)
 
     suspend fun animation(limit: Int = 40): List<Film> =
-        searchCollection(FEATURE_FILMS, query = "subject:(animation OR animated OR cartoon)", sort = "downloads desc", limit = limit)
+        searchCollection(FEATURE_FILMS, extraClause = "subject:(animation OR animated OR cartoon)", sort = "downloads desc", limit = limit)
 
     suspend fun search(query: String, sort: String = "downloads desc", limit: Int = 40): List<Film> {
         val safeQuery = query.trim()
@@ -97,6 +97,16 @@ class CatalogRepository {
                 "Перед воспроизведением не удалось подтвердить открытую лицензию."
             }
 
+            val metadataSubjectValue = metadata.opt("subject")
+            val metadataSubjects = when (metadataSubjectValue) {
+                is JSONArray -> buildList {
+                    for (index in 0 until metadataSubjectValue.length()) {
+                        metadataSubjectValue.optString(index).takeIf { it.isNotBlank() }?.let(::add)
+                    }
+                }
+                is String -> metadataSubjectValue.split(";").map { it.trim() }.filter { it.isNotEmpty() }
+                else -> emptyList()
+            }
             val metadataFilm = Film(
                 id = identifier,
                 title = metadata.optString("title"),
@@ -105,7 +115,8 @@ class CatalogRepository {
                 creator = metadata.optString("creator"),
                 licenseUrl = license,
                 posterUrl = "https://archive.org/services/img/" + UriSegment.encode(identifier),
-                downloads = metadata.optLong("downloads", 0L)
+                downloads = metadata.optLong("downloads", 0L),
+                subjects = metadataSubjects
             )
             require(metadataFilm.isSuitableForGeneralCatalog()) {
                 "Эта запись не прошла фильтр каталога."

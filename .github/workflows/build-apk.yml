@@ -58,10 +58,11 @@ jobs:
           import urllib.request
 
           collections = ["feature_films", "prelinger"]
-          blocked = [
-              "sex madness", "sexual", "sex film", "sex education", "nudity", "nude scene",
-              "nude", "erotic", "porn", "xxx", "fetish", "stag film", "striptease",
-              "prostitution", "brothel", "rape", "adult entertainment", "adult film",
+          blocked_content = re.compile(
+              r"\b(sex|sexual|nudity|nude|erotic|porn|pornography|xxx|fetish|stag|striptease|prostitution|brothel|rape|adult)\b",
+              re.IGNORECASE,
+          )
+          blocked_low_quality = [
               "test file", "test video", "sample video", "demo video", "publicvideos",
               "speed ramp filter", "video test", "sample footage",
           ]
@@ -82,7 +83,9 @@ jobs:
                   " ".join(item.get("subject", [])) if isinstance(item.get("subject"), list)
                   else str(item.get("subject", "")),
               ]).lower()
-              return not any(term in searchable for term in blocked)
+              return not blocked_content.search(searchable) and not any(
+                  term in searchable for term in blocked_low_quality
+              )
 
           candidates = []
           for collection in collections:

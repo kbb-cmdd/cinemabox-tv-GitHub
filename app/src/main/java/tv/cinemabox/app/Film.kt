@@ -32,10 +32,10 @@ data class Film(
 
     fun isSuitableForGeneralCatalog(): Boolean {
         if (!hasOpenLicense || title.isBlank()) return false
-        val searchable = listOf(title, description, subjects.joinToString(" "))
+        val searchable = listOf(id, title, description, subjects.joinToString(" "))
             .joinToString(" ")
             .lowercase(Locale.US)
-        return BLOCKED_CONTENT.none { term -> searchable.contains(term) } &&
+        return !BLOCKED_CONTENT.containsMatchIn(searchable) &&
             BLOCKED_LOW_QUALITY.none { term -> searchable.contains(term) }
     }
 
@@ -52,10 +52,9 @@ data class Film(
     }
 
     companion object {
-        private val BLOCKED_CONTENT = listOf(
-            "sex madness", "sexual", "sex film", "sex education", "nudity", "nude scene",
-            "nude", "erotic", "porn", "xxx", "fetish", "stag film", "striptease",
-            "prostitution", "brothel", "rape", "adult entertainment", "adult film"
+        private val BLOCKED_CONTENT = Regex(
+            """\b(sex|sexual|nudity|nude|erotic|porn|pornography|xxx|fetish|stag|striptease|prostitution|brothel|rape|adult)\b""",
+            RegexOption.IGNORE_CASE
         )
         private val BLOCKED_LOW_QUALITY = listOf(
             "test file", "test video", "sample video", "demo video", "publicvideos",
