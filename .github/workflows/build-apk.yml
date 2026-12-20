@@ -59,7 +59,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: apk-build-${{ github.run_number }}
-          name: CinemaBox TV APK build ${{ github.run_number }}
+          name: CinemaBox Browser APK build ${{ github.run_number }}
           body: |
             Автоматическая сборка CinemaBox TV для Android TV / Google TV.
             Бесплатный открытый каталог Internet Archive.
